@@ -470,9 +470,25 @@ private:
     // The running render (modal progress window + worker thread); kept alive until it has finished.
     std::unique_ptr<juce::ThreadWithProgressWindow> renderJob;
     // Writes a rendered mix into the project as a Render asset (encoded in memory, no temp file).
+    // With a `resourceKey`, an asset already published under that key gets a new version (same id) instead of a new asset
+    // being registered; the key is kept in the asset's details ("resourceKey"), with the audio format, so other suite
+    // applications can find the asset and know what it is without reading Station's own files.
     bool saveRenderToProject(const juce::AudioBuffer<float>& buffer, double sampleRate, int bitsPerSample, bool dither,
                              const juce::String& displayName, creation::assets::AssetDescriptor& savedAsset,
-                             juce::String& errorMessage);
+                             juce::String& errorMessage, const juce::String& resourceKey = {},
+                             const juce::String& description = "Rendered from the Tracker.");
+    // What a render plays: the audio clips and Signal clips on the timeline, all of them (trackIndex -1) or one track's
+    // (a stem). endSeconds is where the last of them ends. Shared by the render dialog and scripted renders.
+    bool collectRenderTargets(int trackIndex,
+                              juce::Array<WorkstationAudioEngine::PlaybackClipTarget>& targets,
+                              juce::Array<WorkstationAudioEngine::SignalClipTarget>& signalTargets,
+                              double& endSeconds, juce::String& errorMessage);
+    // A render that finishes before it returns, for scripts: the live audio callback is taken off the engine for its
+    // duration, exactly as the render dialog's worker does. lengthSeconds 0 renders to the end of the last clip; a range
+    // longer than maxRangeSeconds (when that is above 0) is refused before anything is rendered. Message thread.
+    bool renderTimelineNow(int trackIndex, double startSeconds, double lengthSeconds, double tailSeconds,
+                           const WorkstationAudioEngine::RenderSettings& settings, juce::AudioBuffer<float>& rendered,
+                           double& renderedSeconds, juce::String& errorMessage, double maxRangeSeconds = 0.0);
     void toggleProjectAssetPreview(const creation::assets::AssetDescriptor& asset);
     // Errors get a dialog with room to read them, a Close button and a Copy button - not the header's small
     // status label. Errors that arrive while a dialog is open are collected into the next one, so a burst
@@ -672,6 +688,9 @@ private:
     void restoreLastActiveAssets(const juce::ValueTree& lastActiveAssetsState);
     void placeProjectAssetOnTracker(const creation::assets::AssetDescriptor& asset, double startSeconds = -1.0);
     void exportProjectAssetRaw(const creation::assets::AssetDescriptor& asset);
+    // Puts a Signal patch asset on a Signal track as a Signal clip; the clip index, or -1 with the reason.
+    int placePatchAssetOnTracker(const creation::assets::AssetDescriptor& asset, int targetTrack, double startSeconds,
+                                 juce::String& errorMessage);
     int placeAudioAssetOnTracker(const creation::assets::AssetDescriptor& asset,
                                  int targetTrack,
                                  double startSeconds,

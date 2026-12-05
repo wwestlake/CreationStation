@@ -389,6 +389,179 @@ public:
         return true;
     }
 
+    int assetCount() override
+    {
+        return owner.projectSession.isValid() ? (int) owner.projectSession.getManifest().assetCatalog.assets.size() : 0;
+    }
+
+    std::string assetId(int index) override
+    {
+        if (! owner.projectSession.isValid())
+            return {};
+        const auto& assets = owner.projectSession.getManifest().assetCatalog.assets;
+        return index >= 1 && index <= (int) assets.size() ? assets[index - 1].id.toStdString() : std::string();
+    }
+
+    std::string assetName(const std::string& id) override
+    {
+        const auto* asset = findAsset(id);
+        return asset != nullptr ? asset->displayName.toStdString() : std::string();
+    }
+
+    std::string assetKind(const std::string& id) override
+    {
+        const auto* asset = findAsset(id);
+        return asset != nullptr ? creation::assets::toStorageToken(asset->kind).toStdString() : std::string();
+    }
+
+    std::string assetVersionId(const std::string& id) override
+    {
+        const auto* asset = findAsset(id);
+        return asset != nullptr ? asset->versionId.toStdString() : std::string();
+    }
+
+    std::string assetResourceKey(const std::string& id) override
+    {
+        const auto* asset = findAsset(id);
+        return asset != nullptr ? asset->details["resourceKey"].toStdString() : std::string();
+    }
+
+    std::string findAssetByResourceKey(const std::string& resourceKey) override
+    {
+        const auto key = juce::String(resourceKey).trim();
+        if (key.isEmpty() || ! owner.projectSession.isValid())
+            return {};
+        for (const auto& asset : owner.projectSession.getManifest().assetCatalog.assets)
+            if (asset.details["resourceKey"] == key)
+                return asset.id.toStdString();
+        return {};
+    }
+
+    bool placeAsset(int track, const std::string& assetId, double seconds, std::string& error) override
+    {
+        if (! check(track, error))
+            return false;
+        const auto* found = findAsset(assetId);
+        if (found == nullptr)
+        {
+            error = "There is no asset \"" + assetId + "\" in the project. List them with station_asset_count() and station_asset_id(n).";
+            return false;
+        }
+        if (seconds < 0.0)
+        {
+            error = "The position must be 0 seconds or later.";
+            return false;
+        }
+
+        const auto asset = *found;   // placing can refresh the catalog
+        using creation::assets::AssetKind;
+        juce::String message;
+        int clipIndex = -1;
+        if (asset.kind == AssetKind::patch)
+        {
+            if (owner.timelineModel.getTrackKind(track - 1) != cs::TrackKind::signal)
+            {
+                error = "Track " + std::to_string(track) + " is not a Signal track. Change its kind to \"signal\" first (station_track_set_kind).";
+                return false;
+            }
+            clipIndex = owner.placePatchAssetOnTracker(asset, track - 1, seconds, message);
+        }
+        else if (asset.kind == AssetKind::audio || asset.kind == AssetKind::render)
+        {
+            const auto kind = owner.timelineModel.getTrackKind(track - 1);
+            if (kind != cs::TrackKind::audio && kind != cs::TrackKind::foley)
+            {
+                error = "Track " + std::to_string(track) + " is a " + kindName(kind) + " track. Audio goes on an \"audio\" track.";
+                return false;
+            }
+            clipIndex = owner.placeAudioAssetOnTracker(asset, track - 1, seconds, asset.kind == AssetKind::render ? "render" : "project-audio", message);
+        }
+        else
+        {
+            error = "Only audio, render and Signal patch assets can be placed by a script (this one is \""
+                  + creation::assets::toStorageToken(asset.kind).toStdString() + "\").";
+            return false;
+        }
+
+        if (clipIndex < 0)
+        {
+            error = message.isNotEmpty() ? message.toStdString() : "The asset could not be placed.";
+            return false;
+        }
+
+        owner.trackerPanel.refreshTimelineView();
+        owner.refreshTrackerPlaybackClips();
+        owner.saveSessionToDisk();
+        return true;
+    }
+
+    std::string renderToAsset(const RenderRequest& request, std::string& error) override
+    {
+        if (request.track != 0 && ! check(request.track, error))
+            return {};
+        if (request.bitsPerSample != 16 && request.bitsPerSample != 24 && request.bitsPerSample != 32)
+        {
+            error = "bits must be 16, 24 or 32.";
+            return {};
+        }
+        if (request.sampleRate < 22050.0 || request.sampleRate > 192000.0)
+        {
+            error = "sample_rate must be between 22050 and 192000.";
+            return {};
+        }
+        if (request.startSeconds < 0.0 || request.lengthSeconds < 0.0)
+        {
+            error = "start_seconds and length_seconds must be 0 or more.";
+            return {};
+        }
+        // The render holds Station's window until it is done, so a script's render is kept to ten minutes.
+        if (request.lengthSeconds > maxRenderSeconds)
+        {
+            error = "A script can render at most " + std::to_string((int) maxRenderSeconds) + " seconds at a time.";
+            return {};
+        }
+        if (request.tailSeconds < 0.0 || request.tailSeconds > 30.0)
+        {
+            error = "tail_seconds must be between 0 and 30.";
+            return {};
+        }
+        if (request.normalizeDb > 0.0 || request.normalizeDb < -60.0)
+        {
+            error = "normalize_db must be 0.0 (off) or a peak level between -60.0 and 0.0 dBFS.";
+            return {};
+        }
+
+        const auto key = juce::String(request.resourceKey).trim();
+        auto name = juce::String(request.name).trim();
+        if (name.isEmpty())
+            name = key.isNotEmpty() ? key.fromLastOccurrenceOf("/", false, false) : juce::String("Render");
+
+        WorkstationAudioEngine::RenderSettings settings;
+        settings.sampleRate = request.sampleRate;
+        settings.normalizePeak = request.normalizeDb < 0.0;
+        settings.peakTargetDecibels = (float) request.normalizeDb;
+
+        juce::AudioBuffer<float> rendered;
+        double renderedSeconds = 0.0;
+        juce::String message;
+        if (! owner.renderTimelineNow(request.track - 1, request.startSeconds, request.lengthSeconds, request.tailSeconds, settings,
+                                      rendered, renderedSeconds, message, maxRenderSeconds))
+        {
+            error = message.isNotEmpty() ? message.toStdString() : "The render failed.";
+            return {};
+        }
+        const auto description = request.track == 0 ? juce::String("Rendered by a script from the whole mix.")
+                                                     : "Rendered by a script from track " + juce::String(request.track) + ".";
+        creation::assets::AssetDescriptor saved;
+        if (! owner.saveRenderToProject(rendered, settings.sampleRate, request.bitsPerSample, request.bitsPerSample == 16, name, saved,
+                                        message, key, description))
+        {
+            error = message.isNotEmpty() ? message.toStdString() : "The render could not be saved into the project.";
+            return {};
+        }
+        return saved.id.toStdString();
+    }
+
 private:
     static std::string kindName(cs::TrackKind kind)
     {
@@ -429,6 +602,16 @@ private:
             return false;
         }
         return true;
+    }
+
+    static constexpr double maxRenderSeconds = 600.0;
+
+    // The project's descriptor for `id`, or nullptr.
+    const creation::assets::AssetDescriptor* findAsset(const std::string& id) const
+    {
+        if (id.empty() || ! owner.projectSession.isValid())
+            return nullptr;
+        return owner.projectSession.getManifest().assetCatalog.findById(juce::String(id));
     }
 
     bool exists(int track) const { return track >= 1 && track <= owner.engine.getTrackCount(); }
