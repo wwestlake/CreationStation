@@ -137,7 +137,7 @@ TOPICS = [
         "reference",
         "Station's script API: every function a script can call",
         "The functions Station gives a FRust script: reading the project, changing tracks, the transport, and reporting results.",
-        ["station api", "script", "frust", "track", "volume", "pan", "mute", "solo", "transport", "station_", "add track", "log"],
+        ["station api", "script", "frust", "track", "volume", "pan", "mute", "solo", "transport", "station_", "add track", "log", "render", "asset", "publish", "resource key"],
         ["What can a FRust script do in Station?", "How do I add a track from a script?", "How do I set a track's volume from a script?",
          "How do I report a number from a script?"],
         [
@@ -151,6 +151,14 @@ TOPICS = [
                                  "station_automation_set_target(automation_track: i64, target_track: i64, control: String) -> i64 with control \"volume\" or \"pan\". Points are optional: "
                                  "station_automation_add_point(automation_track: i64, seconds: f64, value: f64) -> i64 (value in dB, -60.0 to 0.0, for volume; -1.0 to 1.0 for pan); station_automation_clear(automation_track: i64) -> i64 removes all points."),
             define("Transport", "station_transport_play() -> i64; station_transport_stop() -> i64."),
+            define("Project assets", "Everything registered in the project (imported audio, renders, Signal patches, video) has a stable asset id such as \"asset:3f2c...\"; other applications, Djehuti Engine included, refer to it by that id, never by a file path. "
+                                     "station_asset_count() -> i64; station_asset_id(index: i64) -> String (from 1); station_asset_name / station_asset_kind / station_asset_version_id / station_asset_resource_key(id: String) -> String; "
+                                     "station_asset_find(resource_key: String) -> String (the id published under that key, or \"\"); station_project_tempo_bpm() -> f64."),
+            define("Authoring", "station_clip_place_asset(track: i64, asset_id: String, seconds: f64) -> i64 puts an audio or render asset on an audio track as a clip, or a Signal patch on a Signal track as a Signal clip, at that time."),
+            define("Rendering and publishing", "station_render_asset(name: String, resource_key: String, track: i64, start_seconds: f64, length_seconds: f64) -> String renders the timeline offline (track 0 is the whole mix, a track number is that track alone) "
+                                               "and publishes the WAV into the project as a registered audio asset, returning its id, or \"\" on failure. A length of 0.0 renders to the end of the last clip. "
+                                               "Publishing again under the same resource_key makes a new version of the same asset (same id). station_render_asset_with(..., tail_seconds: f64, sample_rate: i64, bits: i64, normalize_db: f64) -> String also sets the tail (0 to 30 s), sample rate (22050 to 192000), "
+                                               "bit depth (16, 24 or 32 float) and peak normalizing (0.0 off, or a negative dBFS target). A script renders at most 600 seconds at a time, and MIDI instrument tracks are not included in a render."),
             define("Reporting", "station_log(text: String) -> i64 adds a line to the result; station_log_i64(label: String, value: i64) -> i64 and station_log_f64(label: String, value: f64) -> i64 add the line \"label: value\"; station_last_error() -> String says why the last call that returned 0 failed."),
             para("Recipes, each compiled against the real compiler.\n\nAdd two tracks and set them up:\n\n"
                  "```frust\npub fn run() -> String = {\n    let drums = station_track_add(\"Drums\");\n    let bass = station_track_add(\"Bass\");\n    station_track_set_volume_db(drums, -8.0);\n    station_track_set_volume_db(bass, -6.0);\n    station_track_set_pan(bass, 0.3);\n    \"Added Drums and Bass\"\n}\n```\n\n"

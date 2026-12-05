@@ -107,6 +107,59 @@ public:
         error = "MIDI is not available.";
         return false;
     }
+
+    // ---- The project's assets: what is registered in the project's VFS container, by stable asset id. ----
+    // Assets are listed from 1 in the project's catalog order. An id that is not in the project gives "" for every field.
+
+    virtual int assetCount() { return 0; }
+    virtual std::string assetId(int index) { (void) index; return {}; }
+    virtual std::string assetName(const std::string& id) { (void) id; return {}; }
+    // "audio", "render", "patch", "video", ... (the asset system's storage token for its kind).
+    virtual std::string assetKind(const std::string& id) { (void) id; return {}; }
+    // The asset's current version id ("<id>@<version>"), which changes each time the asset is published again.
+    virtual std::string assetVersionId(const std::string& id) { (void) id; return {}; }
+    // The caller-chosen resource key the asset was published under (see RenderRequest), or "".
+    virtual std::string assetResourceKey(const std::string& id) { (void) id; return {}; }
+    // The id of the asset published under `resourceKey`, or "".
+    virtual std::string findAssetByResourceKey(const std::string& resourceKey) { (void) resourceKey; return {}; }
+
+    // ---- Authoring: putting registered material on the timeline. ----
+
+    // Places a project asset on `track` at `seconds` along the timeline: an audio or render asset becomes an audio clip; a
+    // Signal patch becomes a Signal clip (the track must be a "signal" track). False, with the reason, if it cannot.
+    virtual bool placeAsset(int track, const std::string& assetId, double seconds, std::string& error)
+    {
+        (void) track; (void) assetId; (void) seconds;
+        error = "Placing assets is not available.";
+        return false;
+    }
+
+    // ---- Rendering and publishing. ----
+
+    // An offline render of the timeline, published into the project's VFS container as a registered audio asset.
+    struct RenderRequest
+    {
+        std::string name;          // the asset's display name
+        // A stable identity chosen by the caller (for example "strataforge/ui/confirm"). When an asset was already published
+        // under this key, the render becomes a new version of THAT asset (same asset id, next version); otherwise a new asset
+        // is registered. Empty means always register a new asset.
+        std::string resourceKey;
+        int track = 0;             // 0 renders the whole mix; a track number renders only that track's clips (a stem)
+        double startSeconds = 0.0; // where on the timeline the render starts
+        double lengthSeconds = 0.0;// 0 means "to the end of the last clip"
+        double tailSeconds = 0.0;  // extra time after the range, for reverb and release tails
+        double sampleRate = 48000.0;
+        int bitsPerSample = 24;    // 16, 24 or 32 (32 is float)
+        double normalizeDb = 0.0;  // 0 leaves the level alone; a negative value normalizes the peak to that many dBFS
+    };
+
+    // Renders and publishes. Returns the asset id, or "" with the reason in `error`.
+    virtual std::string renderToAsset(const RenderRequest& request, std::string& error)
+    {
+        (void) request;
+        error = "Rendering is not available.";
+        return {};
+    }
 };
 
 // The mixer fader is a linear gain from 0 to 1, where 1 is the top of the fader. The API speaks decibels, from
