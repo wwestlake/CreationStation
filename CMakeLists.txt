@@ -220,6 +220,8 @@ juce_add_gui_app(CreativeWorkstation
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/CreationStationIconSmall.png"
 )
 
+creation_suite_use_vfs_service(CreativeWorkstation)
+
 creation_suite_get_shared_bin_dir(CREATION_STATION_SHARED_BIN_DIR)
 
 # Mirrors the built executable into the workspace-level shared bin
