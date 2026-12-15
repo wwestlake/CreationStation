@@ -56,6 +56,36 @@ extern fn station_automation_clear(automation_track: i64) -> i64;    // removes 
 extern fn station_transport_play() -> i64;
 extern fn station_transport_stop() -> i64;
 
+// ---- Project assets ----
+// Everything registered in the project (imported audio, renders, Signal patches, video) has a stable asset id such as
+// "asset:3f2c...". Ids, not file paths, are how other applications (Djehuti Engine included) refer to an asset.
+extern fn station_project_tempo_bpm() -> f64;        // the project tempo (0.0 if unknown)
+extern fn station_asset_count() -> i64;
+extern fn station_asset_id(index: i64) -> String;    // the id of asset number `index` (from 1), "" past the end
+extern fn station_asset_name(id: String) -> String;  // "" if there is no such asset
+extern fn station_asset_kind(id: String) -> String;  // "audio", "render", "patch", "video", ...
+extern fn station_asset_version_id(id: String) -> String;     // "<id>@<version>": changes each time the asset is published again
+extern fn station_asset_resource_key(id: String) -> String;   // the resource key it was published under, or ""
+extern fn station_asset_find(resource_key: String) -> String; // the id of the asset published under that key, or ""
+
+// ---- Authoring ----
+// Puts a project asset on a track at `seconds`: audio and renders become audio clips; a Signal patch becomes a Signal clip
+// (the track's kind must be "signal"). Returns 1 or 0.
+extern fn station_clip_place_asset(track: i64, asset_id: String, seconds: f64) -> i64;
+
+// ---- Rendering and publishing ----
+// Renders the timeline offline and publishes the result into the project as a registered audio asset (a WAV), returning
+// its asset id, or "" if it failed (station_last_error() says why).
+//   track:  0 renders the whole mix; a track number renders only that track's clips (a stem). Mute and solo still apply.
+//   start_seconds / length_seconds: the range on the timeline; a length of 0.0 renders to the end of the last clip.
+//   resource_key: a stable name you choose, such as "strataforge/ui/confirm". Publishing again under the same key makes a
+//     new version of the SAME asset (same id, so whatever refers to it picks up the new sound). "" always makes a new asset.
+// station_render_asset renders at 48000 Hz, 24-bit, with no tail and no normalizing.
+extern fn station_render_asset(name: String, resource_key: String, track: i64, start_seconds: f64, length_seconds: f64) -> String;
+//   tail_seconds: extra time after the range for reverb/release (0.0 to 30.0); sample_rate: 22050 to 192000;
+//   bits: 16, 24 or 32 (32-bit float); normalize_db: 0.0 leaves the level alone, a negative value (e.g. -1.0) normalizes the peak to it.
+extern fn station_render_asset_with(name: String, resource_key: String, track: i64, start_seconds: f64, length_seconds: f64, tail_seconds: f64, sample_rate: i64, bits: i64, normalize_db: f64) -> String;
+
 // ---- Reporting ----
 extern fn station_log(text: String) -> i64;          // adds a line to what the script reports
 extern fn station_log_i64(label: String, value: i64) -> i64;   // adds the line "label: value"

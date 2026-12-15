@@ -34,7 +34,11 @@
     "transport",
     "station_",
     "add track",
-    "log"
+    "log",
+    "render",
+    "asset",
+    "publish",
+    "resource key"
   ],
   "alternateQueries": [
     "What can a FRust script do in Station?",
@@ -89,13 +93,31 @@
       "kind": "definition"
     },
     {
-      "term": "Reporting",
-      "definition": "station_log(text: String) -> i64 adds a line to the result; station_log_i64(label: String, value: i64) -> i64 and station_log_f64(label: String, value: f64) -> i64 add the line \"label: value\"; station_last_error() -> String says why the last call that returned 0 failed.",
+      "term": "Project assets",
+      "definition": "Everything registered in the project (imported audio, renders, Signal patches, video) has a stable asset id such as \"asset:3f2c...\"; other applications, Djehuti Engine included, refer to it by that id, never by a file path. station_asset_count() -> i64; station_asset_id(index: i64) -> String (from 1); station_asset_name / station_asset_kind / station_asset_version_id / station_asset_resource_key(id: String) -> String; station_asset_find(resource_key: String) -> String (the id published under that key, or \"\"); station_project_tempo_bpm() -> f64.",
       "id": "b7",
       "kind": "definition"
     },
     {
+      "term": "Authoring",
+      "definition": "station_clip_place_asset(track: i64, asset_id: String, seconds: f64) -> i64 puts an audio or render asset on an audio track as a clip, or a Signal patch on a Signal track as a Signal clip, at that time.",
       "id": "b8",
+      "kind": "definition"
+    },
+    {
+      "term": "Rendering and publishing",
+      "definition": "station_render_asset(name: String, resource_key: String, track: i64, start_seconds: f64, length_seconds: f64) -> String renders the timeline offline (track 0 is the whole mix, a track number is that track alone) and publishes the WAV into the project as a registered audio asset, returning its id, or \"\" on failure. A length of 0.0 renders to the end of the last clip. Publishing again under the same resource_key makes a new version of the same asset (same id). station_render_asset_with(..., tail_seconds: f64, sample_rate: i64, bits: i64, normalize_db: f64) -> String also sets the tail (0 to 30 s), sample rate (22050 to 192000), bit depth (16, 24 or 32 float) and peak normalizing (0.0 off, or a negative dBFS target). A script renders at most 600 seconds at a time, and MIDI instrument tracks are not included in a render.",
+      "id": "b9",
+      "kind": "definition"
+    },
+    {
+      "term": "Reporting",
+      "definition": "station_log(text: String) -> i64 adds a line to the result; station_log_i64(label: String, value: i64) -> i64 and station_log_f64(label: String, value: f64) -> i64 add the line \"label: value\"; station_last_error() -> String says why the last call that returned 0 failed.",
+      "id": "b10",
+      "kind": "definition"
+    },
+    {
+      "id": "b11",
       "kind": "paragraph",
       "text": "Recipes, each compiled against the real compiler.\n\nAdd two tracks and set them up:\n\n```frust\npub fn run() -> String = {\n    let drums = station_track_add(\"Drums\");\n    let bass = station_track_add(\"Bass\");\n    station_track_set_volume_db(drums, -8.0);\n    station_track_set_volume_db(bass, -6.0);\n    station_track_set_pan(bass, 0.3);\n    \"Added Drums and Bass\"\n}\n```\n\nReport every track:\n\n```frust\npub fn run() -> String = {\n    let count = station_track_count();\n    station_log_i64(\"tracks\", count);\n    for track in 1..(count + 1) {\n        station_log(station_track_name(track));\n        station_log_f64(\"volume dB\", station_track_volume_db(track));\n    };\n    \"done\"\n}\n```\n\nSet every track to -12 dB:\n\n```frust\npub fn run() -> String = {\n    let mut track = 1;\n    while (track <= station_track_count()) {\n        station_track_set_volume_db(track, -12.0);\n        track = track + 1;\n    };\n    \"All tracks set to -12 dB\"\n}\n```\n\nRename and pan track 1:\n\n```frust\npub fn run() -> String = {\n    station_track_set_name(1, \"Lead\");\n    station_track_set_pan(1, -0.5);\n    \"Track 1 is now Lead, panned left\"\n}\n```\n\nList the muted tracks:\n\n```frust\npub fn run() -> String = {\n    let count = station_track_count();\n    if (count == 0) {\n        return \"The project has no tracks\";\n    };\n    let mut track = 1;\n    while (track <= count) {\n        if (station_track_muted(track) == 1) {\n            station_log(station_track_name(track));\n        };\n        track = track + 1;\n    };\n    \"Listed the muted tracks above\"\n}\n```"
     }

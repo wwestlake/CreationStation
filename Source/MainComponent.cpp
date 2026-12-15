@@ -23,6 +23,7 @@
 #include <creation/ui/CreationSuiteLogos.h>
 #include <atomic>
 #include <thread>
+#include <optional>
 
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -7735,39 +7736,7 @@ void MainComponent::placeProjectAssetOnTracker(const creation::assets::AssetDesc
 
     if (asset.kind == creation::assets::AssetKind::patch)
     {
-        juce::MemoryBlock patchData;
-        if (! projectSession.readEntry(asset.logicalPath, patchData))
-        {
-            contentPanel.setStatusText("Could not read the patch asset from the project.");
-            return;
-        }
-
-        cw::PatchDocument doc;
-        if (! cw::parsePatchDocumentJson(patchData.toString(), doc, errorMessage))
-        {
-            contentPanel.setStatusText("Could not parse patch asset: " + errorMessage);
-            return;
-        }
-
-        cs::AssetRef assetRef;
-        assetRef.id = asset.id;
-        assetRef.versionId = asset.versionId;
-        assetRef.mode = creation::assets::AssetReferenceMode::exact;
-
-        clipIndex = timelineModel.addClip(cs::ClipKind::signal,
-                                          targetTrack,
-                                          asset.displayName,
-                                          asset.id,
-                                          "signal-lab",
-                                          juce::File(),
-                                          timelineModel.getTransportSeconds(),
-                                          doc.durationSeconds > 0.0 ? doc.durationSeconds : 5.0,
-                                          errorMessage);
-
-        if (clipIndex >= 0)
-        {
-            timelineModel.setClipAssetReference(clipIndex, assetRef);
-        }
+        clipIndex = placePatchAssetOnTracker(asset, targetTrack, timelineModel.getTransportSeconds(), errorMessage);
     }
     else
     {
@@ -7790,6 +7759,45 @@ void MainComponent::placeProjectAssetOnTracker(const creation::assets::AssetDesc
     setWorkspaceMode(WorkspaceMode::tracker);
     saveSessionToDisk();
     transportBar.setStatusText("Placed project asset on Tracker: " + asset.displayName);
+}
+
+int MainComponent::placePatchAssetOnTracker(const creation::assets::AssetDescriptor& asset, int targetTrack, double startSeconds,
+                                            juce::String& errorMessage)
+{
+    juce::MemoryBlock patchData;
+    if (! projectSession.readEntry(asset.logicalPath, patchData))
+    {
+        errorMessage = "Could not read the patch asset from the project.";
+        return -1;
+    }
+
+    cw::PatchDocument doc;
+    juce::String parseError;
+    if (! cw::parsePatchDocumentJson(patchData.toString(), doc, parseError))
+    {
+        errorMessage = "Could not parse patch asset: " + parseError;
+        return -1;
+    }
+
+    cs::AssetRef assetRef;
+    assetRef.id = asset.id;
+    assetRef.versionId = asset.versionId;
+    assetRef.mode = creation::assets::AssetReferenceMode::exact;
+
+    const auto clipIndex = timelineModel.addClip(cs::ClipKind::signal,
+                                                 targetTrack,
+                                                 asset.displayName,
+                                                 asset.id,
+                                                 "signal-lab",
+                                                 juce::File(),
+                                                 startSeconds,
+                                                 doc.durationSeconds > 0.0 ? doc.durationSeconds : 5.0,
+                                                 errorMessage);
+
+    if (clipIndex >= 0)
+        timelineModel.setClipAssetReference(clipIndex, assetRef);
+
+    return clipIndex;
 }
 
 int MainComponent::placeAudioAssetOnTracker(const creation::assets::AssetDescriptor& asset,
@@ -9261,7 +9269,8 @@ void MainComponent::exportProjectAssetRaw(const creation::assets::AssetDescripto
 
 bool MainComponent::saveRenderToProject(const juce::AudioBuffer<float>& buffer, double sampleRate, int bitsPerSample, bool dither,
                                         const juce::String& displayName, creation::assets::AssetDescriptor& savedAsset,
-                                        juce::String& errorMessage)
+                                        juce::String& errorMessage, const juce::String& resourceKey,
+                                        const juce::String& description)
 {
     juce::String projectError;
     if (! ensureProjectSessionActive(projectError))
@@ -9274,26 +9283,57 @@ bool MainComponent::saveRenderToProject(const juce::AudioBuffer<float>& buffer, 
     if (! encodeWavToMemory(buffer, sampleRate, bitsPerSample, dither, encoded, errorMessage))
         return false;
 
+    // A render published again under the same resource key stays the same asset: same id, next version.
+    // (Copied, not pointed at: writing the entry below may change the manifest.)
+    std::optional<creation::assets::AssetDescriptor> previous;
+    const auto key = resourceKey.trim();
+    if (key.isNotEmpty())
+        for (const auto& existing : projectSession.getManifest().assetCatalog.assets)
+            if (existing.details["resourceKey"] == key)
+            {
+                previous = existing;
+                break;
+            }
+
+    // Each version gets its own entry, so an exact reference to an earlier version still finds its bytes.
     const auto logicalPath = creation::assets::ProjectContainerPaths::derivedAssetRoot
-                           + slugForProjectAssetName(displayName) + "-" + makeRecordingTimestamp() + ".wav";
+                           + slugForProjectAssetName(key.isNotEmpty() ? key : displayName) + "-" + makeRecordingTimestamp() + ".wav";
     if (! projectSession.writeEntry(logicalPath, encoded, juce::Time::getCurrentTime()))
     {
         errorMessage = "Could not write the render into the project.";
         return false;
     }
 
-    savedAsset = {};
-    savedAsset.id = "asset:" + juce::Uuid().toString();
-    savedAsset.version = "1";
-    savedAsset.versionId = savedAsset.id + "@1";
+    const auto now = juce::Time::getCurrentTime();
+    if (previous.has_value())
+    {
+        savedAsset = *previous;
+        savedAsset.version = juce::String(juce::jmax(1, previous->version.getIntValue()) + 1);
+    }
+    else
+    {
+        savedAsset = {};
+        savedAsset.id = "asset:" + juce::Uuid().toString();
+        savedAsset.version = "1";
+        savedAsset.createdAt = now;
+    }
+    savedAsset.versionId = savedAsset.id + "@" + savedAsset.version;
     savedAsset.displayName = displayName;
     savedAsset.logicalPath = logicalPath;
     savedAsset.kind = creation::assets::AssetKind::render;
     savedAsset.mediaType = "audio/wav";
     savedAsset.fileSizeBytes = (int64) encoded.getSize();
-    savedAsset.createdAt = savedAsset.modifiedAt = juce::Time::getCurrentTime();
+    savedAsset.modifiedAt = now;
     savedAsset.sourceApp = "Djehuti Station";
-    savedAsset.description = "Rendered from the Tracker.";
+    savedAsset.description = description;
+
+    // What a consumer needs to know about the sound without opening it.
+    if (key.isNotEmpty())
+        savedAsset.details.set("resourceKey", key);
+    savedAsset.details.set("sampleRate", juce::String((int) std::lround(sampleRate)));
+    savedAsset.details.set("channels", juce::String(buffer.getNumChannels()));
+    savedAsset.details.set("bitsPerSample", juce::String(bitsPerSample));
+    savedAsset.details.set("durationSeconds", juce::String(sampleRate > 0.0 ? buffer.getNumSamples() / sampleRate : 0.0, 3));
     projectSession.upsertAssetDescriptor(savedAsset);
 
     if (! projectSession.commit(errorMessage))
@@ -9567,6 +9607,104 @@ void MainComponent::beginRender(const RenderRequest& request)
                          });
 }
 
+bool MainComponent::collectRenderTargets(int trackIndex,
+                                         juce::Array<WorkstationAudioEngine::PlaybackClipTarget>& targets,
+                                         juce::Array<WorkstationAudioEngine::SignalClipTarget>& signalTargets,
+                                         double& endSeconds, juce::String& errorMessage)
+{
+    targets.clear();
+    signalTargets.clear();
+    endSeconds = 0.0;
+
+    // Signal clips are left out of the audio-file targets: the engine runs them as live voices during the render.
+    juce::Array<WorkstationAudioEngine::PlaybackClipTarget> allTargets;
+    double allEndSeconds = 0.0;
+    if (! buildTrackerPlaybackTargets(allTargets, allEndSeconds, errorMessage, false))
+        return false;
+
+    juce::Array<WorkstationAudioEngine::SignalClipTarget> allSignalTargets;
+    juce::String signalError;
+    buildSignalClipTargets(allSignalTargets, signalError);
+    if (signalError.isNotEmpty())
+    {
+        errorMessage = signalError;
+        return false;
+    }
+
+    if (trackIndex < 0)
+    {
+        targets = std::move(allTargets);
+        signalTargets = std::move(allSignalTargets);
+        endSeconds = allEndSeconds;
+        return true;
+    }
+
+    for (const auto& target : allTargets)
+        if (target.trackIndex == trackIndex)
+        {
+            targets.add(target);
+            endSeconds = juce::jmax(endSeconds, target.startSeconds + target.durationSeconds);
+        }
+    for (const auto& target : allSignalTargets)
+        if (target.trackIndex == trackIndex)
+        {
+            signalTargets.add(target);
+            endSeconds = juce::jmax(endSeconds, target.startSeconds + target.durationSeconds);
+        }
+
+    if (targets.isEmpty() && signalTargets.isEmpty())
+    {
+        errorMessage = "Track " + juce::String(trackIndex + 1) + " has no audio or Signal clips to render.";
+        return false;
+    }
+    return true;
+}
+
+bool MainComponent::renderTimelineNow(int trackIndex, double startSeconds, double lengthSeconds, double tailSeconds,
+                                      const WorkstationAudioEngine::RenderSettings& settings, juce::AudioBuffer<float>& rendered,
+                                      double& renderedSeconds, juce::String& errorMessage, double maxRangeSeconds)
+{
+    if (renderJob != nullptr)
+    {
+        errorMessage = "A render is already running.";
+        return false;
+    }
+
+    juce::Array<WorkstationAudioEngine::PlaybackClipTarget> targets;
+    juce::Array<WorkstationAudioEngine::SignalClipTarget> signalTargets;
+    double endSeconds = 0.0;
+    if (! collectRenderTargets(trackIndex, targets, signalTargets, endSeconds, errorMessage))
+        return false;
+
+    const auto start = juce::jmax(0.0, startSeconds);
+    const auto range = lengthSeconds > 0.0 ? lengthSeconds : endSeconds - start;
+    if (range <= 0.0)
+    {
+        errorMessage = "There is nothing to render after " + juce::String(start, 2) + " seconds.";
+        return false;
+    }
+    if (maxRangeSeconds > 0.0 && range > maxRangeSeconds)
+    {
+        errorMessage = "The range is " + juce::String(range, 1) + " seconds, longer than the " + juce::String(maxRangeSeconds, 0)
+                     + " allowed here. Give a shorter length, or render it in parts.";
+        return false;
+    }
+
+    renderedSeconds = range + juce::jmax(0.0, tailSeconds);
+    auto renderSettings = settings;
+    renderSettings.startSeconds = start;
+
+    engine.stopAssetPreview();
+    previewingProjectAssetId = {};
+    contentPanel.setPreviewingAssetId({});
+
+    // As in the render dialog: the live callback is off the engine while the render uses it.
+    engine.detachFromDevice(deviceManager);
+    const auto ok = engine.renderTrackerMixToBuffer(targets, renderedSeconds, renderSettings, rendered, errorMessage, signalTargets);
+    engine.attachToDevice(deviceManager);
+    return ok;
+}
+
 void MainComponent::runRenderJob(const RenderRequest& request, const juce::File& destinationFile)
 {
     const auto projectName = projectSession.isValid() ? projectSession.getManifest().projectName : juce::String();
@@ -9574,20 +9712,12 @@ void MainComponent::runRenderJob(const RenderRequest& request, const juce::File&
 
     // A fresh look at the timeline: what is on it now is what gets rendered.
     juce::Array<WorkstationAudioEngine::PlaybackClipTarget> targets;
+    juce::Array<WorkstationAudioEngine::SignalClipTarget> signalTargets;
     double lengthSeconds = 0.0;
     juce::String errorMessage;
-    if (! buildTrackerPlaybackTargets(targets, lengthSeconds, errorMessage, false))
+    if (! collectRenderTargets(-1, targets, signalTargets, lengthSeconds, errorMessage))
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Nothing to render", errorMessage);
-        return;
-    }
-
-    juce::Array<WorkstationAudioEngine::SignalClipTarget> signalTargets;
-    juce::String signalError;
-    buildSignalClipTargets(signalTargets, signalError);
-    if (signalError.isNotEmpty())
-    {
-        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Could not render", signalError);
         return;
     }
 

@@ -43,6 +43,16 @@ std::int64_t change(Fn&& work)
     return ok;
 }
 
+// Renders and publishes; the asset id, or "" with the reason kept for station_last_error().
+const char* renderAndPublish(const StationAgentHost::RenderRequest& request)
+{
+    std::string error;
+    auto id = fromHost<std::string>([&](StationAgentHost& h) { return h.renderToAsset(request, error); }, "");
+    if (id.empty())
+        Call::setLastError(error.empty() ? "The render could not be published." : error);
+    return Call::handBack(id);
+}
+
 extern "C"
 {
 const char* station_project_summary()
@@ -188,6 +198,85 @@ std::int64_t station_transport_stop()
     return change([](StationAgentHost& h, std::string& error) { return h.transportStop(error); });
 }
 
+double station_project_tempo_bpm()
+{
+    return fromHost<double>([](StationAgentHost& h) { return h.projectTempoBpm(); }, 0.0);
+}
+
+std::int64_t station_asset_count()
+{
+    return fromHost<std::int64_t>([](StationAgentHost& h) -> std::int64_t { return h.assetCount(); }, 0);
+}
+
+const char* station_asset_id(std::int64_t index)
+{
+    return Call::handBack(fromHost<std::string>([=](StationAgentHost& h) { return h.assetId((int) index); }, ""));
+}
+
+const char* station_asset_name(const char* id)
+{
+    const std::string asset = id != nullptr ? id : "";
+    return Call::handBack(fromHost<std::string>([&](StationAgentHost& h) { return h.assetName(asset); }, ""));
+}
+
+const char* station_asset_kind(const char* id)
+{
+    const std::string asset = id != nullptr ? id : "";
+    return Call::handBack(fromHost<std::string>([&](StationAgentHost& h) { return h.assetKind(asset); }, ""));
+}
+
+const char* station_asset_version_id(const char* id)
+{
+    const std::string asset = id != nullptr ? id : "";
+    return Call::handBack(fromHost<std::string>([&](StationAgentHost& h) { return h.assetVersionId(asset); }, ""));
+}
+
+const char* station_asset_resource_key(const char* id)
+{
+    const std::string asset = id != nullptr ? id : "";
+    return Call::handBack(fromHost<std::string>([&](StationAgentHost& h) { return h.assetResourceKey(asset); }, ""));
+}
+
+const char* station_asset_find(const char* resourceKey)
+{
+    const std::string key = resourceKey != nullptr ? resourceKey : "";
+    return Call::handBack(fromHost<std::string>([&](StationAgentHost& h) { return h.findAssetByResourceKey(key); }, ""));
+}
+
+std::int64_t station_clip_place_asset(std::int64_t track, const char* assetId, double seconds)
+{
+    const std::string asset = assetId != nullptr ? assetId : "";
+    return change([&](StationAgentHost& h, std::string& error) { return h.placeAsset((int) track, asset, seconds, error); });
+}
+
+const char* station_render_asset(const char* name, const char* resourceKey, std::int64_t track, double startSeconds, double lengthSeconds)
+{
+    StationAgentHost::RenderRequest request;
+    request.name = name != nullptr ? name : "";
+    request.resourceKey = resourceKey != nullptr ? resourceKey : "";
+    request.track = (int) track;
+    request.startSeconds = startSeconds;
+    request.lengthSeconds = lengthSeconds;
+    return renderAndPublish(request);
+}
+
+const char* station_render_asset_with(const char* name, const char* resourceKey, std::int64_t track, double startSeconds,
+                                      double lengthSeconds, double tailSeconds, std::int64_t sampleRate, std::int64_t bitsPerSample,
+                                      double normalizeDb)
+{
+    StationAgentHost::RenderRequest request;
+    request.name = name != nullptr ? name : "";
+    request.resourceKey = resourceKey != nullptr ? resourceKey : "";
+    request.track = (int) track;
+    request.startSeconds = startSeconds;
+    request.lengthSeconds = lengthSeconds;
+    request.tailSeconds = tailSeconds;
+    request.sampleRate = (double) sampleRate;
+    request.bitsPerSample = (int) bitsPerSample;
+    request.normalizeDb = normalizeDb;
+    return renderAndPublish(request);
+}
+
 std::int64_t station_log(const char* text)
 {
     Call::log(text != nullptr ? text : "");
@@ -255,6 +344,17 @@ creation::frust::ScriptApi makeApi(StationAgentHost& host, std::string declarati
         { "station_automation_clear", reinterpret_cast<void*>(&station_automation_clear) },
         { "station_transport_play", reinterpret_cast<void*>(&station_transport_play) },
         { "station_transport_stop", reinterpret_cast<void*>(&station_transport_stop) },
+        { "station_project_tempo_bpm", reinterpret_cast<void*>(&station_project_tempo_bpm) },
+        { "station_asset_count", reinterpret_cast<void*>(&station_asset_count) },
+        { "station_asset_id", reinterpret_cast<void*>(&station_asset_id) },
+        { "station_asset_name", reinterpret_cast<void*>(&station_asset_name) },
+        { "station_asset_kind", reinterpret_cast<void*>(&station_asset_kind) },
+        { "station_asset_version_id", reinterpret_cast<void*>(&station_asset_version_id) },
+        { "station_asset_resource_key", reinterpret_cast<void*>(&station_asset_resource_key) },
+        { "station_asset_find", reinterpret_cast<void*>(&station_asset_find) },
+        { "station_clip_place_asset", reinterpret_cast<void*>(&station_clip_place_asset) },
+        { "station_render_asset", reinterpret_cast<void*>(&station_render_asset) },
+        { "station_render_asset_with", reinterpret_cast<void*>(&station_render_asset_with) },
         { "station_log", reinterpret_cast<void*>(&station_log) },
         { "station_log_i64", reinterpret_cast<void*>(&station_log_i64) },
         { "station_log_f64", reinterpret_cast<void*>(&station_log_f64) },

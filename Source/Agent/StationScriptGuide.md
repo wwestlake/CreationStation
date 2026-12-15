@@ -187,6 +187,25 @@ pub fn run() -> String = {
 
 Other track controls: `station_track_kind(n)` and `station_track_set_kind(n, "audio")` (audio, midi, automation, signal, foley, video, folder, marker); `station_track_set_armed`, `station_track_set_monitored`, `station_track_set_stereo` (1 or 0); `station_track_move(n, position)`; `station_automation_clear(lane)`.
 
+## Rendering and publishing audio
+
+A script can render the timeline offline and publish the result into the project as a registered audio asset (a WAV in the project's VFS container). `station_render_asset(name, resource_key, track, start_seconds, length_seconds)` returns the new asset's id, or `""` if it failed. Track 0 renders the whole mix; a track number renders only that track (a stem). A length of 0.0 renders to the end of the last clip. The resource key is a stable name you choose: publishing again under the same key makes a new version of the SAME asset, so anything that refers to its id (a game, another app) picks up the new sound. This renders track 2 as a stem and publishes it under a key:
+
+```frust
+pub fn run() -> String = {
+    let asset = station_render_asset("Confirm", "strataforge/ui/confirm", 2, 0.0, 0.0);
+    if (text_equals(asset, "")) {
+        return station_last_error();
+    };
+    station_log(station_asset_version_id(asset));
+    asset
+}
+```
+
+`station_render_asset_with` adds a tail in seconds, the sample rate, the bit depth (16, 24 or 32) and peak normalizing (0.0 for none, or a negative target such as -1.0): `station_render_asset_with("Ambience", "strataforge/amb/cave", 0, 0.0, 30.0, 4.0, 48000, 24, -1.0)`.
+
+To build something to render from material already in the project, list the assets (`station_asset_count()`, `station_asset_id(n)`, `station_asset_name(id)`, `station_asset_kind(id)`) and place one with `station_clip_place_asset(track, id, seconds)`: audio and renders go on audio tracks, Signal patches on Signal tracks. MIDI instrument tracks are not included in a render, and a script renders at most 600 seconds at a time.
+
 ## Working style
 
 - Tracks are numbered from 1. Read the project first (`station_track_count()`, `station_track_name(n)`) when the request depends on what exists.
