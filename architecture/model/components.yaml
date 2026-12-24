@@ -32,7 +32,7 @@ components:
     responsibilities:
       - parse, analyze, and codegen FRust source (third_party/FrustLang, suite-wide language)
       - support signal-lab and future scripting workflows
-    note: the bespoke Patina DSL (lexer/parser/lowering/artifact format) was removed; Station now consumes FRust directly via frust_compiler (DslPanel) and shared/FrustPluginRuntime (Signal Lab/Foley node graphs), no app-local language implementation.
+    note: the bespoke Patina DSL (lexer/parser/lowering/artifact format) was removed; Station now consumes FRust directly via the embedded compiler (DslPanel) and shared/FrustPluginRuntime (Signal Lab/Foley node graphs), no app-local language implementation.
 
   patch_system:
     file_hints:
